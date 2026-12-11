@@ -1,33 +1,33 @@
 import SwiftUI
 
-/// A scene for routed windows. Add one to the `App` body:
+/// A scene for windows opened with `.window`. Add one to the `App` body:
 ///
 /// ```swift
-/// RoutedWindowGroup(registry: registry)
+/// RoutedWindowGroup(board: board)
 /// ```
 public struct RoutedWindowGroup: Scene {
-    private let registry: RouteRegistry
+    private let board: Plugboard
 
-    public init(registry: RouteRegistry) {
-        self.registry = registry
+    public init(board: Plugboard) {
+        self.board = board
     }
 
     public var body: some Scene {
         WindowGroup(for: WindowRoute.self) { $route in
             RoutedWindowRoot(route: route)
-                .environment(\.routeRegistry, registry)
+                .environment(\.plugboard, board)
         }
     }
 }
 
 private struct RoutedWindowRoot: View {
     let route: WindowRoute?
-    @Environment(\.routeRegistry) private var registry
+    @Environment(\.plugboard) private var board
     @State private var router = Router()
 
     var body: some View {
-        if let route, let intent = registry?.intent(for: route) {
-            RoutedStack(router: router) { registry.view(for: intent, router: router) }
+        if let route, let intent = board?.intent(for: route) {
+            RoutedStack(router: router) { board.view(for: intent, router: router) }
         } else {
             ContentUnavailableView("Window unavailable", systemImage: "macwindow")
         }

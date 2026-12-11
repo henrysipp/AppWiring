@@ -4,8 +4,8 @@ import SwiftUI
 struct NotesView: View {
     @State private var viewModel: ViewModel
 
-    init(tools: Toolbox) {
-        _viewModel = State(initialValue: ViewModel(tools: tools))
+    init(tools: Toolbox<NotesModule>, router: any Routing) {
+        _viewModel = State(initialValue: ViewModel(tools: tools, router: router))
     }
 
     var body: some View {
@@ -26,7 +26,8 @@ struct NotesView: View {
 }
 
 extension NotesView {
-    /// Gets everything it needs from the `Toolbox` in `init`: no globals, no property wrappers.
+    /// Gets everything it needs in `init`: the feature's toolbox (only what `NotesModule` reads) and
+    /// the router of the stack it's shown in.
     @MainActor
     @Observable
     final class ViewModel {
@@ -35,9 +36,9 @@ extension NotesView {
         @ObservationIgnored private let store: any NoteStore
         @ObservationIgnored private let router: any Routing
 
-        init(tools: Toolbox) {
+        init(tools: Toolbox<NotesModule>, router: any Routing) {
             store = tools.noteStore
-            router = tools.router
+            self.router = router
         }
 
         func load() async {

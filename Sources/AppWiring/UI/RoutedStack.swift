@@ -1,14 +1,14 @@
 import SwiftUI
 
 /// Hosts a window's (or detail column's) navigation: a stack plus sheets, both
-/// resolved through the registry.
+/// resolved through the environment's plugboard.
 ///
 /// ```swift
 /// RoutedStack(router: router) { RootView(router: router) }
 /// ```
 public struct RoutedStack<Root: View>: View {
     @Bindable private var router: Router
-    @Environment(\.routeRegistry) private var registry
+    @Environment(\.plugboard) private var board
     @Environment(\.openWindow) private var openWindow
     private let root: Root
 
@@ -20,7 +20,7 @@ public struct RoutedStack<Root: View>: View {
     public var body: some View {
         NavigationStack(path: $router.path) {
             root.navigationDestination(for: AnyRouteIntent.self) {
-                registry.view(for: $0, router: router)
+                board.view(for: $0, router: router)
             }
         }
         .sheet(item: $router.sheet) { intent in
@@ -36,7 +36,7 @@ public struct RoutedStack<Root: View>: View {
 
 private struct SheetHost: View {
     let intent: AnyRouteIntent
-    @Environment(\.routeRegistry) private var registry
+    @Environment(\.plugboard) private var board
     @State private var router: Router
 
     init(intent: AnyRouteIntent, presenter: Router) {
@@ -45,7 +45,7 @@ private struct SheetHost: View {
     }
 
     var body: some View {
-        RoutedStack(router: router) { registry.view(for: intent, router: router) }
+        RoutedStack(router: router) { board.view(for: intent, router: router) }
     }
 }
 

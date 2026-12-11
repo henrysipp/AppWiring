@@ -4,25 +4,26 @@ import SwiftUI
 /// The app only composes modules: it lists them, assembles them once, and hosts what they provide.
 @main
 struct NotesApp: App {
-    @State private var registry = AppRegistry(modules: [NotesModule(), AboutModule()])
+    /// Assembled once: a wiring mistake stops the app here, listing every issue.
+    @State private var board = Plugboard(features: [NotesModule(), AboutModule()])
 
     var body: some Scene {
         WindowGroup {
-            ContentView(registry: registry)
+            ContentView(board: board)
         }
         // Screens opened with `.window` (OpenNote) appear here.
-        RoutedWindowGroup(registry: registry.routes)
+        RoutedWindowGroup(board: board)
     }
 }
 
 /// A sidebar of every feature's `menuItems`, and the selected one's screen in its own stack.
 struct ContentView: View {
-    let registry: AppRegistry
+    let board: Plugboard
     @State private var selection: String? = "notes"
     @State private var routers: [String: Router] = [:]
 
     private var items: [MenuItem] {
-        registry.plugboard.plugs(\.menuItems).current.sorted { $0.order < $1.order }
+        board.read(\.menuItems).current.sorted { $0.order < $1.order }
     }
 
     var body: some View {
@@ -34,12 +35,12 @@ struct ContentView: View {
             if let item = items.first(where: { $0.id == selection }) {
                 let router = router(for: item.id)
                 RoutedStack(router: router) {
-                    registry.routes.view(for: item.intent, router: router)
+                    board.view(for: item.intent, router: router)
                 }
                 .id(item.id)
             }
         }
-        .environment(\.routeRegistry, registry.routes)
+        .environment(\.plugboard, board)
     }
 
     /// Each sidebar entry keeps its own navigation stack.

@@ -1,5 +1,6 @@
 import AppWiring
 @testable import NotesExample
+import SwiftUI
 import Testing
 
 @MainActor
@@ -7,9 +8,9 @@ struct NotesViewModelTests {
     let router = RecordingRouter()
     let store = MockNoteStore()
 
-    /// `Toolbox.test` holds only the overrides you give it; reading anything else fails loudly.
+    /// A test toolbox holds only the overrides you give it; reading anything else stops the test.
     func makeViewModel() -> NotesView.ViewModel {
-        NotesView.ViewModel(tools: .test(router: router, .override(\.noteStore) { store }))
+        NotesView.ViewModel(tools: .test(.override(\.noteStore) { store }), router: router)
     }
 
     @Test func loadsNotes() async {
@@ -26,16 +27,20 @@ struct NotesViewModelTests {
         #expect(router.events.map(\.style) == [.push])
     }
 
-    @Test func resolverReportsDeletedNotes() async {
-        let tools = Toolbox.test(router: router, .override(\.noteStore) { store })
-        let resolution = await OpenNoteResolver().resolve(OpenNote(id: .init()), tools: tools)
+    @Test func deletedNotesAreUnavailable() async throws {
+        let board = try Plugboard.assemble([NotesModule(), AboutModule()])
+        let resolution = await board.resolve(AnyRouteIntent(OpenNote(id: UUID())), router: router)
         #expect(resolution.unavailableReason == "This note was deleted.")
     }
 
+    @Test func wiring() throws {
+        try Plugboard.verify([NotesModule(), AboutModule()])
+    }
+
     @Test func everyMenuItemOpensSomething() throws {
-        let app = try AppRegistry.assemble(modules: [NotesModule(), AboutModule()])
-        for item in app.plugboard.plugs(\.menuItems).current {
-            #expect(app.routes.canHandle(item.intent))
+        let board = try Plugboard.assemble([NotesModule(), AboutModule()])
+        for item in board.read(\.menuItems).current {
+            #expect(board.canOpen(item.intent))
         }
     }
 }

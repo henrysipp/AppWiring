@@ -2,13 +2,10 @@ import AppWiring
 import SwiftUI
 
 /// A second feature. It adds a sidebar row and a screen without touching Notes or the app shell.
-struct AboutModule: FeatureModule {
-    func register(in app: AppRegistry) {
-        app.register(OpenAbout.self) { _, tools in AboutView(router: tools.router) }
-    }
-
-    func contribute(to registrar: inout Registrar) {
-        registrar.plug(\.menuItems) {
+struct AboutModule: Feature {
+    func wire(_ app: Wiring<Self>) {
+        app.screen(OpenAbout.self) { _, _, router in AboutView(router: router) }
+        app.contribute(\.menuItems) { _ in
             MenuItem(id: "about", title: "About", systemImage: "info.circle", order: 20, intent: OpenAbout())
         }
     }
