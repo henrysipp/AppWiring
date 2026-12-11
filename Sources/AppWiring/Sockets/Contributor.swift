@@ -12,11 +12,24 @@ public extension Contributor {
     static var id: ContributorID { ContributorID(String(describing: Self.self)) }
 }
 
-/// What a contributor receives during assembly: it can add plugs, never read them.
+/// What a contributor receives during assembly: it can add plugs and state what it reads, never read.
 @MainActor
 public struct Registrar {
     let contributor: ContributorID
     let collector: Collector
+
+    /// States that this contributor reads `socket`, so assembly fails if nothing plugs into it
+    /// (or every plug has a `when:` gate). Assembly only knows the sockets it's told about, so
+    /// require every single-plug socket a module reads but doesn't plug itself:
+    ///
+    /// ```swift
+    /// registrar.require(\.noteStore)
+    /// ```
+    ///
+    /// Partial runs (tests) list what they leave out in `AssemblyOptions.allowMissing`.
+    public func require<P>(_ socket: KeyPath<SocketCatalog, Socket<P>>) {
+        collector.addRequirement(socket, contributor: contributor)
+    }
 
     /// Adds a plug. `make` runs the first time something reads the socket, and the plug is kept.
     /// It can read other sockets through its `PlugContext`:

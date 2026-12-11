@@ -40,7 +40,7 @@ public struct Toolbox {
     }
 
     /// A toolbox holding only `overrides`, on top of `base` if given, for tests and previews.
-    /// Reading a socket that is neither overridden nor in `base` fails loudly.
+    /// Without a `base`, reading any socket that isn't overridden stops (`with: []` for an empty one).
     ///
     /// ```swift
     /// NotesView.ViewModel(tools: .test(router: router, .override(\.noteStore) { MockNoteStore() }))

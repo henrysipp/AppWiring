@@ -67,7 +67,21 @@ RoutedStack(router: router) { registry.routes.view(for: item.intent, router: rou
 RoutedWindowGroup(registry: registry.routes)                           // windows opened with .window
 ```
 
-Assembly fails at launch when wiring is wrong: an `.exactlyOne` socket with no plug, two plugs competing at the same priority, or a broken rule such as `.unique(by:)`. `plugboard.report` lists what was wired.
+Assembly stops the app at launch, in Debug and Release, when wiring is wrong:
+
+- an `.exactlyOne` socket, or one a module `require`s, with no plug, or with only gated (`when:`) plugs that can all be off;
+- two plugs competing at the same priority on a single-plug socket (ties between gated plugs alone are allowed, and asserted on read if both turn on);
+- a broken rule such as `.unique(by:)` (checked on the ungated plugs at launch; reads that include a gated plug check again in Debug).
+
+Assembly only knows sockets something plugs into or requires, so a module states the dependencies it reads but doesn't provide:
+
+```swift
+func contribute(to registrar: inout Registrar) {
+    registrar.require(\.noteStore)   // fails at launch if no module plugs it
+}
+```
+
+`plugboard.report` lists what was wired and who requires it.
 
 ## Testing
 
@@ -77,7 +91,7 @@ let viewModel = NotesView.ViewModel(
 )
 ```
 
-A test toolbox holds only the overrides you give it. Reading any other socket fails loudly, so a test can never fall through to a live implementation. `RecordingRouter` records every `open` call. `AppRegistry.assemble(modules:)` throws wiring errors instead of stopping, for whole-app wiring tests.
+A test toolbox holds only the overrides you give it. Reading any other socket stops the test, single-plug or many, so a test can never fall through to a live implementation or quietly read an empty list; override a socket `with: []` to make it empty on purpose. `RecordingRouter` records every `open` call. `AppRegistry.assemble(modules:)` throws wiring errors instead of stopping, for whole-app wiring tests.
 
 ## Example
 

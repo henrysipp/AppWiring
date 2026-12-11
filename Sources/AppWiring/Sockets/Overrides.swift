@@ -15,7 +15,7 @@ public struct PlugOverrides {
         Self().override(socket, make)
     }
 
-    /// Replaces all of a socket's plugs, in this order.
+    /// Replaces all of a socket's plugs, in this order. `with: []` makes it empty.
     public static func override<P>(_ socket: KeyPath<SocketCatalog, Socket<P>>, with plugs: [P]) -> Self {
         Self().override(socket, with: plugs)
     }
@@ -46,10 +46,11 @@ public struct PlugOverrides {
 }
 
 public extension Plugboard {
-    /// A plugboard holding only `overrides`, on top of `base` if given. Reading a socket that is
-    /// neither overridden nor in `base` fails loudly, so a test can never fall through to a live
-    /// implementation by accident. Screens' tests usually want `Toolbox.test` instead.
+    /// A plugboard holding only `overrides`, on top of `base` if given. Without a `base`, reading
+    /// any socket that isn't overridden stops, single-plug or many, so a test can never fall
+    /// through to a live implementation or an accidental empty list. Screens' tests usually want
+    /// `Toolbox.test` instead.
     convenience init(over base: Plugboard? = nil, _ overrides: PlugOverrides) {
-        self.init(slots: overrides.slots, base: base)
+        self.init(slots: overrides.slots, base: base, isStrict: true)
     }
 }

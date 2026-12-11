@@ -15,16 +15,16 @@ public final class AppRegistry {
     private typealias Resolve = @MainActor (any RouteIntent, Toolbox) async -> Resolution
     private var resolvers: [ObjectIdentifier: Resolve] = [:]
 
-    /// Registers every module's routes and assembles their sockets. A wiring mistake stops a
-    /// Debug build; in Release it's logged and the sockets stay empty.
+    /// Registers every module's routes and assembles their sockets. A wiring mistake stops the app
+    /// here, in Debug and Release alike, with every issue in the message (and logged as a fault):
+    /// running on with broken wiring would only crash later, at the first read, saying less.
     public convenience init(modules: [any FeatureModule], routes: RouteRegistry = RouteRegistry()) {
         let plugboard: Plugboard
         do {
             plugboard = try Assembly.run(modules)
         } catch {
             Self.logger.fault("\(error.description, privacy: .public)")
-            assertionFailure(error.description)
-            plugboard = Plugboard()
+            fatalError(error.description)
         }
         self.init(modules: modules, routes: routes, plugboard: plugboard)
     }

@@ -71,6 +71,8 @@ final class Collector {
     /// Every distinct declaration seen per socket; more than one is a conflict.
     private(set) var declarations: [SocketID: [SocketDescriptor]] = [:]
     private(set) var slots: [SocketID: [PlugSlot]] = [:]
+    /// Who said they read each socket, through `Registrar.require`.
+    private(set) var requirements: [SocketID: Set<ContributorID>] = [:]
     private var sequence = 0
     private var isOpen = true
 
@@ -97,6 +99,13 @@ final class Collector {
             isEnabled: isEnabled,
             make: make,
         ))
+    }
+
+    func addRequirement<P>(_ keyPath: KeyPath<SocketCatalog, Socket<P>>, contributor: ContributorID) {
+        assert(isOpen, "Registrar used after assembly finished: require only inside contribute(to:)")
+        guard isOpen else { return }
+        let socket = declare(keyPath)
+        requirements[socket.id, default: []].insert(contributor)
     }
 
     private func declare<P>(_ keyPath: KeyPath<SocketCatalog, Socket<P>>) -> Socket<P> {

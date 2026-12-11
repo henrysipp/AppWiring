@@ -5,6 +5,8 @@ public struct AssemblyReport: Sendable, CustomStringConvertible {
         public let socket: SocketID
         public let owner: ContributorID
         public let cardinality: Cardinality
+        /// Contributors that `require` it.
+        public let requiredBy: [ContributorID]
         public let plugs: [PlugSummary]
     }
 
@@ -23,7 +25,8 @@ public struct AssemblyReport: Sendable, CustomStringConvertible {
             let plugs = entry.plugs
                 .map { "\($0.contributor) (\($0.priority)\($0.isGated ? ", gated" : ""))" }
                 .joined(separator: ", ")
-            return "\(entry.socket) [owner: \(entry.owner), \(entry.cardinality)] ← \(plugs.isEmpty ? "nothing" : plugs)"
+            let readers = entry.requiredBy.isEmpty ? "" : ", required by \(entry.requiredBy.map(\.rawValue).joined(separator: ", "))"
+            return "\(entry.socket) [owner: \(entry.owner), \(entry.cardinality)\(readers)] ← \(plugs.isEmpty ? "nothing" : plugs)"
         }
         .joined(separator: "\n")
     }
