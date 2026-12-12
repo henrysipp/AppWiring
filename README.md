@@ -3,7 +3,7 @@
 A small library for SwiftUI apps built from independent features. It covers two things:
 
 - **Wiring.** Features provide and read typed *sockets*: dependencies (one provider wins, like a repository) and contributions (every feature adds some, like sidebar rows). Each feature declares what it reads, and can read nothing else: the compiler checks it. Everything is assembled and checked once, at launch.
-- **Routing.** Features open each other's screens with *intents*: plain values like `OpenNote(id:)`. They never import each other. Each intent shows as a push, a sheet, a new window, or a top-level screen.
+- **Routing.** Features open each other's screens with *intents*: plain values like `OpenNote(id:)`. They never import each other. Each intent shows as a push, a sheet, a full-screen cover, a new window, or a top-level screen.
 
 Requires Swift 6.2 and macOS 26 or iOS 26. No dependencies.
 

@@ -17,6 +17,8 @@ public protocol RouteIntent: Hashable, Sendable {}
 public enum PresentationStyle: Hashable, Sendable {
     case push
     case sheet
+    /// Covers the whole screen. On macOS, where there is no cover, it shows as a sheet.
+    case fullScreen
     /// Opens a new window. The intent must conform to `WindowRouteIntent`.
     case window
     /// Shows it as a top-level screen of the window (for example, by selecting the sidebar row

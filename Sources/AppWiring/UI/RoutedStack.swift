@@ -27,6 +27,11 @@ public struct RoutedStack<Root: View>: View {
             // Sheets get their own router so they can push internally.
             SheetHost(intent: intent, presenter: router)
         }
+        #if !os(macOS)
+        .fullScreenCover(item: $router.cover) { intent in
+            SheetHost(intent: intent, presenter: router)
+        }
+        #endif
         .environment(\.router, router)
         .onAppear {
             router.openWindow = { [openWindow] in openWindow(value: $0) }

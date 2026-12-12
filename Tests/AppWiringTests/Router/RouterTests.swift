@@ -32,6 +32,57 @@ private struct OpenDocument: WindowRouteIntent {
         #expect(window.sheet == nil)
     }
 
+    @Test func fullScreenShowsAsACoverAndDismissesLikeASheet() {
+        let router = Router()
+        router.open(OpenSettings(), style: .fullScreen)
+        #if os(macOS)
+            #expect(router.sheet?.as(OpenSettings.self) == OpenSettings() && router.cover == nil)
+        #else
+            #expect(router.cover?.as(OpenSettings.self) == OpenSettings() && router.sheet == nil)
+        #endif
+        router.dismissSheet()
+        #expect(router.sheet == nil && router.cover == nil)
+    }
+
+    @Test func popToGoesBackToTheNearestMatchBelowTheTop() {
+        let router = Router()
+        router.open(OpenProfile(userID: "1"))
+        router.open(OpenSettings())
+        router.open(OpenProfile(userID: "2"))
+        router.open(OpenSettings())
+        #expect(router.pop(to: OpenProfile.self))
+        #expect(router.path.last == AnyRouteIntent(OpenProfile(userID: "2")) && router.path.count == 3)
+    }
+
+    @Test func popToNeverMatchesTheTopAndLeavesThePathWhenNothingMatches() {
+        let router = Router()
+        router.open(OpenProfile(userID: "1"))
+        router.open(OpenSettings())
+        #expect(!router.pop(to: OpenSettings.self))
+        #expect(!router.pop { _ in false })
+        #expect(router.path.count == 2)
+    }
+
+    @Test func dismissAllSheetsClosesEverythingAboveTheWindow() {
+        let window = Router()
+        window.open(OpenSettings(), style: .sheet)
+        let sheet = Router(presenter: window)
+        sheet.open(OpenProfile(userID: "1"), style: .sheet)
+        let nested = Router(presenter: sheet)
+        nested.dismissAllSheets()
+        #expect(window.sheet == nil && window.cover == nil)
+    }
+
+    @Test func recordingRouterRecordsPopToAndDismissAll() {
+        let router = RecordingRouter()
+        router.path = [AnyRouteIntent(OpenProfile(userID: "1")), AnyRouteIntent(OpenSettings())]
+        #expect(router.pop(to: OpenProfile.self))
+        #expect(!router.pop(to: OpenSettings.self))
+        router.dismissAllSheets()
+        #expect(router.poppedTo == [AnyRouteIntent(OpenProfile(userID: "1"))])
+        #expect(router.dismissAllSheetsCount == 1)
+    }
+
     @Test func rootGoesToTheHostOrFallsBackToAPush() {
         let router = Router()
         router.open(OpenSettings(), style: .root)
