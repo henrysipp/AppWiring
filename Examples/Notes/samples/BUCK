@@ -1,0 +1,13 @@
+load("//build_defs:defs.bzl", "hb_fake", "plugin")
+load("//Examples/Notes/notes:sockets.bzl", "NOTE_STORE_SOCKET")
+load("//Examples/Notes/startup:sockets.bzl", "STARTUP_JOB_SOCKET")
+
+hb_fake(
+    name = "samples",
+    sockets = [
+        NOTE_STORE_SOCKET,
+    ],
+    plugins = [
+        plugin(STARTUP_JOB_SOCKET, name = "SampleNotes"),
+    ],
+)

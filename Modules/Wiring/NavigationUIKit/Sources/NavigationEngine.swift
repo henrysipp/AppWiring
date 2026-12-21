@@ -35,6 +35,7 @@ public final class NavigationEngine {
   @ObservationIgnored private var waiters: [Screen.ID: () -> Void] = [:]
   /// Screens UIKit has finished putting on a stack. One that is missing from a stack before then was not popped.
   @ObservationIgnored private var shown: Set<Screen.ID> = []
+  @ObservationIgnored let zoomSources = ZoomSources()
   @ObservationIgnored private let observer = NavigationObserver()
 
   // UIKit drops a present or dismiss that starts while another is animating, so they run one at a time.
@@ -63,7 +64,7 @@ public final class NavigationEngine {
 
   /// Renders the bottom screen of `stack` again with new inputs. Its SwiftUI state is kept.
   public func updateRoot(of stack: StackID, root: @MainActor () -> some View) {
-    roots[stack]?.rootView = environment.apply(to: root())
+    roots[stack]?.rootView = content(root(), in: .none)
   }
 
   /// Closes every screen and forgets every stack, for when the signed-in session ends.
@@ -192,6 +193,12 @@ public final class NavigationEngine {
     removeSheets(from: sheets.count - 1, animated: animated)
   }
 
+  /// Resizes the top-most sheet to one of the sizes it was presented with.
+  public func resizeSheet(to detent: SheetDetent) {
+    guard let sheet = sheets.last?.container.sheetPresentationController else { return }
+    sheet.animateChanges { sheet.selectedDetentIdentifier = detent.identifier }
+  }
+
   public func dismissAll(animated: Bool = true) {
     removeSheets(from: 0, animated: animated)
   }
@@ -241,7 +248,16 @@ public final class NavigationEngine {
   }
 
   func host(_ view: some View, in container: ScreenEnvironment) -> UIHostingController<AnyView> {
-    UIHostingController(rootView: environment.adding(container).apply(to: view))
+    UIHostingController(rootView: content(view, in: container))
+  }
+
+  func content(_ view: some View, in container: ScreenEnvironment) -> AnyView {
+    let sources = zoomSources
+    return AnyView(
+      environment.adding(container).apply(to: view)
+        .environment(\.navigator, self)
+        .environment(\.zoomSourceAnchor) { AnyView(ZoomSourceAnchor(id: $0, sources: sources)) }
+    )
   }
 
   private func present(_ entry: Entry, content: (ScreenEnvironment) -> UIViewController) {
@@ -255,6 +271,10 @@ public final class NavigationEngine {
     case .fullScreen(let options):
       presentModal(entry, wrapsInStack: options.wrapsInStack, environment: options.environment, content: content) {
         $0.modalPresentationStyle = .fullScreen
+        guard case .zoom(let source) = options.transition else { return }
+        let sources = zoomSources
+        // A nil source makes UIKit fall back to its standard transition.
+        $0.preferredTransition = .zoom { _ in sources.view(for: source) }
       }
     }
   }

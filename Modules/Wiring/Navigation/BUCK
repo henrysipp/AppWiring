@@ -1,6 +1,6 @@
-load("//build_defs:defs.bzl", "swift_library")
+load("//build_defs:defs.bzl", "hb_library")
 
 # What features see: the navigator they present screens through and the options they pass it.
-swift_library(
+hb_library(
     name = "Navigation",
 )

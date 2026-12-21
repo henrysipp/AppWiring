@@ -1,7 +1,7 @@
-load("//build_defs:defs.bzl", "swift_library")
+load("//build_defs:defs.bzl", "hb_library")
 
 # An app's assembly creates the router. Features send through //Modules/Wiring/Intents.
-swift_library(
+hb_library(
     name = "Router",
     exported_deps = ["//Modules/Wiring/Intents:Intents"],
 )

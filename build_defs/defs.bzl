@@ -1,60 +1,15 @@
-SwiftModule = provider(fields = ["module"])
+load("//build_defs/rules/hb:app.bzl", _hb_app = "hb_app")
+load("//build_defs/rules/hb:interface.bzl", _hb_interface = "hb_interface", _many = "many", _single = "single")
+load("//build_defs/rules/hb:library.bzl", _hb_library = "hb_library")
+load("//build_defs/rules/hb:module.bzl", _hb_fake = "hb_fake", _hb_feature = "hb_feature", _hb_service = "hb_service", _intent_handler = "intent_handler", _plugin = "plugin")
 
-def _swift_impl(ctx):
-    name = ctx.attrs.module_name
-    module = ctx.actions.declare_output(name + ".swiftmodule")
-    archive = ctx.actions.declare_output("lib" + name + ".a")
-    cmd = cmd_args(
-        "/usr/bin/xcrun", "--sdk", "iphonesimulator", "swiftc",
-        "-target", "arm64-apple-ios26.0-simulator", "-swift-version", "6",
-        "-parse-as-library", "-module-name", name,
-        "-emit-module", "-emit-module-path", module.as_output(),
-        "-emit-library", "-static", "-o", archive.as_output(),
-    )
-    for dep in ctx.attrs.exported_deps:
-        cmd.add("-I", cmd_args(dep[SwiftModule].module, parent = 1))
-    cmd.add(ctx.attrs.srcs)
-    ctx.actions.run(cmd, category = "swift_compile", local_only = True)
-    return [DefaultInfo(default_output = archive, other_outputs = [module]), SwiftModule(module = module)]
-
-_swift_library = rule(
-    impl = _swift_impl,
-    attrs = {
-        "exported_deps": attrs.list(attrs.dep(providers = [SwiftModule])),
-        "module_name": attrs.string(),
-        "srcs": attrs.list(attrs.source()),
-    },
-)
-
-def swift_library(name, module_name = None, exported_deps = []):
-    _swift_library(
-        name = name,
-        module_name = module_name or name,
-        srcs = glob(["Sources/**/*.swift"]),
-        exported_deps = exported_deps,
-        visibility = ["PUBLIC"],
-    )
-
-def _ios_tests_impl(ctx):
-    return [
-        DefaultInfo(),
-        ExternalRunnerTestInfo(
-            type = "xctest",
-            command = [
-                "/usr/bin/xcodebuild", "-quiet", "test", "-scheme", ctx.attrs.scheme,
-                "-destination", "platform=iOS Simulator,name=" + read_root_config("ios", "device", "iPhone 17"),
-                "-derivedDataPath", "DerivedData",
-            ],
-            run_from_project_root = True,
-            use_project_relative_paths = True,
-        ),
-    ]
-
-ios_tests = rule(
-    impl = _ios_tests_impl,
-    attrs = {
-        "scheme": attrs.string(),
-        "srcs": attrs.list(attrs.source()),
-        "deps": attrs.list(attrs.dep()),
-    },
-)
+hb_app = _hb_app
+hb_fake = _hb_fake
+hb_feature = _hb_feature
+hb_interface = _hb_interface
+hb_library = _hb_library
+hb_service = _hb_service
+intent_handler = _intent_handler
+many = _many
+plugin = _plugin
+single = _single

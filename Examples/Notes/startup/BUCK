@@ -1,0 +1,8 @@
+load("//build_defs:defs.bzl", "hb_interface", "many")
+load(":sockets.bzl", "STARTUP_JOB_SOCKET")
+
+hb_interface(
+    sockets = {
+        STARTUP_JOB_SOCKET: many("StartupJob"),
+    },
+)

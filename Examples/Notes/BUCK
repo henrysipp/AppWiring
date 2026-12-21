@@ -1,0 +1,19 @@
+load("//build_defs:defs.bzl", "hb_app")
+
+hb_app(
+    name = "production",
+    deps = [
+        "//Examples/Notes/notes:notes",
+        "//Examples/Notes/storage:file",
+    ],
+)
+
+hb_app(
+    name = "preview",
+    fakes = True,
+    deps = [
+        "//Examples/Notes/notes:notes",
+        "//Examples/Notes/samples:samples",
+        "//Examples/Notes/storage:memory",
+    ],
+)

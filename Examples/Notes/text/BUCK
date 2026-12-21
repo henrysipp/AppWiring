@@ -1,0 +1,6 @@
+load("//build_defs:defs.bzl", "hb_library")
+
+hb_library(
+    name = "text",
+    module_name = "NoteText",
+)

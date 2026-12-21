@@ -406,6 +406,23 @@ struct NavigationEngineTests {
   }
 
   @Test
+  func resizeSheet_selectsTheSizeOnTheTopSheet() {
+    // Given a half-height sheet on screen that can also be full height
+    let engine = NavigationEngine(selectedStack: Self.projects)
+    let controller = engine.controller(for: Self.projects) { Text("Root") }
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    engine.present(Self.screen(.sheet(SheetOptions(detents: [.medium, .large]))), tag: "sheet")
+
+    // When it is resized to full height
+    engine.resizeSheet(to: .large)
+
+    // Then UIKit has that size selected
+    #expect(controller.presentedViewController?.sheetPresentationController?.selectedDetentIdentifier == .large)
+  }
+
+  @Test
   func sheetOptions_detentsAreAppliedSmallestFirst() {
     // Given a sheet that asks for three sizes
     let controller = UIViewController()

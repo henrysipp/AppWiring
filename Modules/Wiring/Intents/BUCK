@@ -1,6 +1,6 @@
-load("//build_defs:defs.bzl", "swift_library")
+load("//build_defs:defs.bzl", "hb_library")
 
 # What features see: the protocol a handler conforms to and the one they send through.
-swift_library(
+hb_library(
     name = "Intents",
 )

@@ -44,7 +44,7 @@ public struct TabItem: Identifiable {
       badge: badge,
       makeController: { $0.host(content(), in: .none) },
       update: { engine, controller in
-        (controller as? UIHostingController<AnyView>)?.rootView = engine.environment.apply(to: content())
+        (controller as? UIHostingController<AnyView>)?.rootView = engine.content(content(), in: .none)
       }
     )
   }

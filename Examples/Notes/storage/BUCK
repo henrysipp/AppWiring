@@ -1,0 +1,18 @@
+load("//build_defs:defs.bzl", "hb_fake", "hb_service", "plugin")
+load("//Examples/Notes/notes:sockets.bzl", "NOTE_STORE_SOCKET")
+
+# An app links one of these. Only a preview or test app can link the fake.
+
+hb_service(
+    name = "file",
+    plugins = [
+        plugin(NOTE_STORE_SOCKET, name = "FileNoteStore"),
+    ],
+)
+
+hb_fake(
+    name = "memory",
+    plugins = [
+        plugin(NOTE_STORE_SOCKET, name = "MemoryNoteStore"),
+    ],
+)

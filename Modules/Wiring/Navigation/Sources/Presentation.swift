@@ -91,11 +91,24 @@ public enum SheetBackgroundInteraction: Hashable, Sendable {
 public struct CoverOptions: Sendable {
   /// Gives the cover its own stack, so a later `.push` goes inside it.
   public var wrapsInStack: Bool
+  public var transition: PresentationTransition
   /// Added to what the presenter's container already has. Screens pushed inside the cover get it too.
   public var environment: ScreenEnvironment
 
-  public init(wrapsInStack: Bool = true, environment: ScreenEnvironment = .none) {
+  public init(wrapsInStack: Bool = true, transition: PresentationTransition = .standard, environment: ScreenEnvironment = .none) {
     self.wrapsInStack = wrapsInStack
+    self.transition = transition
     self.environment = environment
   }
+
+  public static func zoom(from source: ZoomSourceID, wrapsInStack: Bool = true) -> Self {
+    CoverOptions(wrapsInStack: wrapsInStack, transition: .zoom(from: source))
+  }
+}
+
+public enum PresentationTransition: Hashable, Sendable {
+  case standard
+  /// Grows out of the view marked with `zoomSource(_:)` and shrinks back into it. Without one on
+  /// screen it is the standard transition.
+  case zoom(from: ZoomSourceID)
 }
