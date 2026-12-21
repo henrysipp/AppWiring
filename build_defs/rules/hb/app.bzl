@@ -1,4 +1,4 @@
-load(":common.bzl", "ModuleInfo", "interface_of", "options", "wiring", "collect", "lower_first", "swift_library", "swift_type")
+load(":common.bzl", "ModuleInfo", "options", "wiring", "collect", "lower_first", "swift_library", "swift_type")
 load(":resolve.bzl", "resolve")
 
 # One plugin per library, in order. A library's generated function returns all of its plugins for a socket.
@@ -106,20 +106,8 @@ _assembly_rule = rule(impl = _assembly, attrs = {
 # socket has exactly one plugin, every intent has exactly one handler and no sockets need each
 # other in a cycle. `fakes` lets the app link `hb_fake` modules, for previews and tests.
 # `subsystem` is the logger's.
-def hb_app(name, deps = None, fakes = False, subsystem = None, interfaces = [], inputs = [], exported_deps = [], module_name = "Composition", visibility = []):
+def hb_app(name, deps, fakes = False, subsystem = None, interfaces = [], inputs = [], exported_deps = [], module_name = "Composition", visibility = []):
     config = options()
-    if deps == None:
-        # Select providers before constructing the graph so other variants never link.
-        catalog = json.decode(read_root_config(config["catalog"], "modules", "{}"))
-        if not catalog:
-            fail("Run make setup to generate the module catalog")
-        deps = []
-        exposed = {}
-        for label, entry in catalog.items():
-            if entry["variants"] == None or name in entry["variants"]:
-                deps.append(label)
-                exposed.update({interface_of(id): True for id in entry["sockets"]})
-        exported_deps = exported_deps + exposed.keys()
     _assembly_rule(
         name = name + "_source",
         variant = name,
