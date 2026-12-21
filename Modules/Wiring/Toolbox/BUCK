@@ -1,0 +1,8 @@
+load("//build_defs:defs.bzl", "swift_library")
+
+# What every feature is handed: the logger, the dispatcher and the sockets it listed.
+swift_library(
+    name = "Toolbox",
+    module_name = "Toolkit",
+    exported_deps = ["//Modules/Wiring/Intents:Intents"],
+)

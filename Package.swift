@@ -3,21 +3,17 @@ import PackageDescription
 
 let package = Package(
     name: "AppWiring",
-    platforms: [.macOS(.v26), .iOS(.v26)],
-    products: [
-        // Sockets, features, the plugboard, injection and intents. No SwiftUI: a shared contracts
-        // module can depend on it alone.
-        .library(name: "AppWiringCore", targets: ["AppWiringCore"]),
-        // Screens, routers and SwiftUI hosting. Re-exports AppWiringCore.
-        .library(name: "AppWiring", targets: ["AppWiring"]),
-        // The `.tools(…)` Swift Testing trait.
-        .library(name: "AppWiringTesting", targets: ["AppWiringTesting"]),
-    ],
+    platforms: [.iOS(.v26)],
+    products: ["Intents", "Router", "Toolkit", "Navigation", "NavigationUIKit"].map {
+        .library(name: $0, targets: [$0])
+    },
     targets: [
-        .target(name: "AppWiringCore"),
-        .target(name: "AppWiring", dependencies: ["AppWiringCore"]),
-        .target(name: "AppWiringTesting", dependencies: ["AppWiringCore"]),
-        .testTarget(name: "AppWiringTests", dependencies: ["AppWiring", "AppWiringTesting"]),
+        .target(name: "Intents", path: "Modules/Wiring/Intents/Sources"),
+        .target(name: "Router", dependencies: ["Intents"], path: "Modules/Wiring/Router/Sources"),
+        .target(name: "Toolkit", dependencies: ["Intents"], path: "Modules/Wiring/Toolbox/Sources"),
+        .target(name: "Navigation", path: "Modules/Wiring/Navigation/Sources"),
+        .target(name: "NavigationUIKit", dependencies: ["Navigation"], path: "Modules/Wiring/NavigationUIKit/Sources"),
+        .testTarget(name: "NavigationUIKitTests", dependencies: ["Navigation", "NavigationUIKit"], path: "Modules/Wiring/NavigationUIKit/Tests"),
     ],
     swiftLanguageModes: [.v6]
 )

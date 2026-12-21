@@ -1,0 +1,15 @@
+load("//build_defs:defs.bzl", "ios_tests", "swift_library")
+
+# An app's assembly creates the engine. Features present through //Modules/Wiring/Navigation.
+swift_library(
+    name = "NavigationUIKit",
+    exported_deps = ["//Modules/Wiring/Navigation:Navigation"],
+)
+
+ios_tests(
+    name = "tests",
+    scheme = "AppWiring-Package",
+    srcs = glob(["Tests/**/*.swift"]),
+    deps = [":NavigationUIKit"],
+    visibility = ["PUBLIC"],
+)

@@ -1,0 +1,6 @@
+load("//build_defs:defs.bzl", "swift_library")
+
+# What features see: the navigator they present screens through and the options they pass it.
+swift_library(
+    name = "Navigation",
+)
