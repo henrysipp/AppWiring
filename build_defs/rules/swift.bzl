@@ -38,14 +38,15 @@ swift_library = rule(
 )
 
 def _ios_tests_impl(ctx):
+    package = ctx.attrs.package
     return [
         DefaultInfo(),
         ExternalRunnerTestInfo(
             type = "xctest",
             command = [
-                "/usr/bin/xcodebuild", "-quiet", "test", "-scheme", ctx.attrs.scheme,
+                "/usr/bin/env", "-C", package, "/usr/bin/xcodebuild", "-quiet", "test", "-scheme", ctx.attrs.scheme,
                 "-destination", "platform=iOS Simulator,name=" + read_root_config("ios", "device", "iPhone 17"),
-                "-derivedDataPath", "DerivedData",
+                "-derivedDataPath", ".build/DerivedData",
             ],
             run_from_project_root = True,
             use_project_relative_paths = True,
@@ -56,6 +57,7 @@ ios_tests = rule(
     impl = _ios_tests_impl,
     attrs = {
         "scheme": attrs.string(),
+        "package": attrs.string(),
         "srcs": attrs.list(attrs.source()),
         "deps": attrs.list(attrs.dep()),
     },

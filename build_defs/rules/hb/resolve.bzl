@@ -13,7 +13,6 @@ def constant(socket):
 # Intent handlers are built last and sending is lazy, so only the sockets a library reads order construction.
 def resolve(sockets, plugins, intents):
     filled = {s["id"]: [] for s in sockets}
-    plugins = sorted(plugins, key = lambda p: p.id)
     handled = {}
     for p in [p for p in plugins if p.intent]:
         if p.intent["id"] in handled:
@@ -30,8 +29,8 @@ def resolve(sockets, plugins, intents):
     for s in sockets:
         if not s["many"] and not filled[s["id"]]:
             fail("missing plugin for {} ({})".format(constant(s), s["id"]))
-    pending = {s["id"]: s for s in sockets}
-    ordered = []
+    pending = {s["id"]: s for s in sockets if not s["late"]}
+    ordered = [(s, filled[s["id"]]) for s in sockets if s["late"]]
     for _ in range(len(pending)):
         ready = [id for id in pending if not any([need in pending for p in filled[id] for need in p.needs])]
         if not ready:

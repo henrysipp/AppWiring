@@ -1,5 +1,6 @@
 filegroup(
     name = "AppWiring",
+    visibility = ["PUBLIC"],
     srcs = [
         "Package.swift",
         "//Modules/Wiring/Intents:Intents",

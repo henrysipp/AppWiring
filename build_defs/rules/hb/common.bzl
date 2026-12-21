@@ -1,10 +1,15 @@
-load("//build_defs/rules:swift.bzl", "ios_tests", _swift_library = "swift_library")
+load("//build_defs/rules:swift.bzl", "ios_tests", _standalone_library = "swift_library")
 
-swift_library = _swift_library
+# An app's PACKAGE describes its runtime and module layout. The standalone
+# AppWiring export also works without a native Apple toolchain.
+def options():
+    return read_package_value("hb.options") or {}
 
-INTENTS = "//Modules/Wiring/Intents:Intents"
-ROUTER = "//Modules/Wiring/Router:Router"
-TOOLBOX = "//Modules/Wiring/Toolbox:Toolbox"
+def wiring(module):
+    return options().get("wiring", "//Modules/Wiring") + "/" + module + ":" + module
+
+def linkers():
+    return options().get("linkers", ["//Apps/...", "//Examples/...", "//:"])
 
 # What an app can learn from a dependency: the sockets and intents its interfaces define,
 # the sockets its libraries read or fill, and the plugins they offer.
@@ -25,9 +30,6 @@ FORBIDDEN = {
     "fake": IMPLEMENTATIONS,
 }
 
-# Only these can depend on an implementation.
-LINKERS = ["//Apps/...", "//Examples/...", "//:"]
-
 # Where each kind of module keeps its Swift files, and what its module name ends in.
 FOLDER = {"library": "Sources", "interface": "Interface", "feature": "Sources", "service": "Sources", "fake": "Fake"}
 SUFFIX = {"library": "", "interface": "Interface", "feature": "Feature", "service": "Service", "fake": "Fake"}
@@ -41,13 +43,13 @@ TESTS_FAKE = "tests_fake"
 
 def folder_name():
     folder = package_name().split("/")[-1]
-    return folder[:1].upper() + folder[1:]
+    return "".join([word[:1].upper() + word[1:] for word in folder.split("_")])
 
 # A module's sources are its kind's folder. Only a package outside //Modules can pass `srcs`.
 def module_sources(kind, srcs):
     folder = FOLDER[kind]
     package = "//" + package_name()
-    if not package.startswith("//Modules/"):
+    if not package.startswith(options().get("modules", "//Modules/")):
         return native.glob([folder + "/**/*.swift"]) if srcs == None else srcs
     if srcs != None:
         fail("{} cannot pass srcs. An hb_{} is the Swift files in {}/".format(package, kind, folder))
@@ -65,11 +67,20 @@ def module_tests(name, test_deps):
     if not srcs:
         return
     deps = [":" + name] + test_deps
-    if native.glob(["Interface/**/*.swift"]):
+    if name != "interface" and native.glob(["Interface/**/*.swift"]):
         deps.append(":interface")
     if native.glob(["Fake/**/*.swift"]):
         deps.append(":" + TESTS_FAKE)
-    ios_tests(scheme = "AppWiring-Package", name = folder_name() + "Tests", srcs = srcs, deps = deps)
+    if not options():
+        ios_tests(package = "." if get_cell_name() == "root" else "libraries/wiring", scheme = "AppWiring-Package", name = folder_name() + "Tests", srcs = srcs, deps = deps)
+        return
+    swift_library(
+        name = folder_name() + "Tests",
+        srcs = srcs,
+        deps = deps,
+        link_whole = True,
+        visibility = linkers(),
+    )
 
 def own_package():
     return ["//{}:".format(package_name())]
@@ -85,6 +96,21 @@ def check_deps(ctx, kind):
 
 def lower_first(name):
     return name[:1].lower() + name[1:]
+
+def swift_library(name, swift_compiler_flags = [], swift6 = True, **kwargs):
+    if not options():
+        _standalone_library(name = name, swift6 = swift6, swift_compiler_flags = swift_compiler_flags, **kwargs)
+        return
+    kwargs.setdefault("module_name", name)
+    if options().get("macros"):
+        kwargs.setdefault("swift_macro_deps", options()["macros"])
+    native.apple_library(
+        name = name,
+        preferred_linkage = "static",
+        swift_version = "6" if swift6 else "5",
+        swift_compiler_flags = options().get("flags", []) + swift_compiler_flags,
+        **kwargs
+    )
 
 def collect(deps):
     defined = {}
@@ -111,5 +137,5 @@ def find(known, id):
     return known[id]
 
 def swift_type(socket):
-    typ = "any " + socket["protocol"]
+    typ = socket["protocol"]
     return "[" + typ + "]" if socket["many"] else typ

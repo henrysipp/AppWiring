@@ -1,4 +1,4 @@
-load("//build_defs:defs.bzl", "hb_fake", "plugin")
+load("@root//build_defs:defs.bzl", "hb_fake", "plugin")
 load("//Examples/Notes/notes:sockets.bzl", "NOTE_STORE_SOCKET")
 load("//Examples/Notes/startup:sockets.bzl", "STARTUP_JOB_SOCKET")
 

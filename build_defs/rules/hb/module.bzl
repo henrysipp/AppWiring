@@ -1,4 +1,4 @@
-load(":common.bzl", "GraphInfo", "IMPLEMENTATIONS", "INTENTS", "LINKERS", "ModuleInfo", "SUFFIX", "TESTS_FAKE", "TOOLBOX", "check_deps", "collect", "find", "folder_name", "interface_of", "module_sources", "module_tests", "own_package", "swift_library", "swift_type")
+load(":common.bzl", "GraphInfo", "IMPLEMENTATIONS", "linkers", "options", "ModuleInfo", "SUFFIX", "TESTS_FAKE", "wiring", "check_deps", "collect", "find", "folder_name", "interface_of", "module_sources", "module_tests", "own_package", "swift_library", "swift_type")
 load(":resolve.bzl", "constant")
 
 # `socket` and `intent` are ids.
@@ -13,6 +13,7 @@ def intent_handler(intent, name):
 def _generated(ctx):
     defined, _, _, intents = collect(ctx.attrs.interfaces)
     reads = [find(defined, id) for id in ctx.attrs.sockets]
+    actor = "@MainActor " if ctx.attrs.main_actor else ""
     tools = ctx.attrs.tools
     param = "tools: Tools" if tools else ""
     arg = "tools: tools" if tools else ""
@@ -29,6 +30,8 @@ def _generated(ctx):
     exported = {s["module"]: True for s in reads}
     if tools:
         exported["Toolkit"] = True
+    if any([h.intent["screen"] for h in handlers]):
+        exported["DesignSystem"] = True
     if handlers:
         exported["Intents"] = True
     exported.update({h.intent["module"]: True for h in handlers})
@@ -37,7 +40,10 @@ def _generated(ctx):
     lines.extend(["import " + m for m in sorted(plain) if m not in exported and m != ctx.attrs.module])
 
     if tools:
-        lines.extend(["", "public struct Sockets: Sendable {"])
+        declaration = "@MainActor public final class Sockets {" if actor else "public struct Sockets: Sendable {"
+        lines.extend(["", declaration])
+        if ctx.attrs.state:
+            lines.append("    lazy var state = {}(sockets: self)".format(ctx.attrs.state))
         for s in reads:
             lines.append("    private let _{}: Lazy<{}>".format(s["prop"], swift_type(s)))
             lines.append("    public var {0}: {1} {{ _{0}.get() }}".format(s["prop"], swift_type(s)))
@@ -47,8 +53,8 @@ def _generated(ctx):
 
     if handlers:
         params = ["into router: some IntentPlugging"] + ([param] if tools else [])
-        lines.extend(["", "public func plugHandlers(" + ", ".join(params) + ") {"])
-        lines.extend(["    router.plug({}.self) {{ {}({}) }}".format(h.intent["type"], h.symbol, arg) for h in handlers])
+        lines.extend(["", actor + "public func plugHandlers(" + ", ".join(params) + ") {"])
+        lines.extend(["    router.plug({}.self) {{ {}({}) }}".format("ScreenRequest<{}>".format(h.intent["type"]) if h.intent["screen"] else h.intent["type"], h.symbol, arg) for h in handlers])
         lines.append("}")
 
     for prop in sorted(offers):
@@ -60,11 +66,13 @@ def _generated(ctx):
             fail("two plugins for {} in {}".format(constant(socket), ctx.label.raw_target()))
         else:
             value = values[0]
-        lines.extend(["", "public func {}({}) -> {} {{".format(prop, param, swift_type(socket)), "    " + value, "}"])
+        lines.extend(["", actor + "public func {}({}) -> {} {{".format(prop, param, swift_type(socket)), "    " + value, "}"])
 
     return [DefaultInfo(default_output = ctx.actions.write(ctx.attrs.module + "_Generated.swift", "\n".join(lines) + "\n"))]
 
 _generated_rule = rule(impl = _generated, attrs = {
+    "state": attrs.string(),
+    "main_actor": attrs.bool(),
     "module": attrs.string(),
     "tools": attrs.bool(),
     "sockets": attrs.list(attrs.string()),
@@ -91,6 +99,8 @@ def _library(ctx):
                 fail("{} cannot take a toolbox containing its own socket {}".format(symbol, constant(socket)))
         # One type can fill several sockets, so the socket or intent is part of the key.
         id = "{} for {} in {}".format(symbol, wired or intent, ctx.label.raw_target())
+        if id in plugins:
+            fail("duplicate plugin " + id)
         plugins[id] = struct(
             id = id,
             socket = socket,
@@ -109,6 +119,7 @@ def _library(ctx):
 _library_rule = rule(impl = _library, attrs = {
     "implementation": attrs.dep(),
     "kind": attrs.enum(IMPLEMENTATIONS),
+    "variants": attrs.option(attrs.list(attrs.string()), default = None),
     "module": attrs.string(),
     "tools": attrs.bool(),
     "plugins": attrs.list(attrs.tuple(attrs.string(), attrs.string(), attrs.string())),
@@ -118,35 +129,50 @@ _library_rule = rule(impl = _library, attrs = {
 
 # The body of hb_feature, hb_service and hb_fake.
 #
-# `sockets` lists the ids of what the module reads. Buck generates a `Sockets` struct with one lazy
-# property per socket and `Tools = Toolbox<Sockets>`, and every plugin takes `init(tools:)`.
+# `sockets` lists the ids of what the module reads. Buck generates a `Sockets` class with one lazy
+# property per socket and `Tools = Toolbox<Sockets>`, and each plugin takes `tools:`.
 # Pass `sockets = []` for tools with only the logger and dispatcher. Without `sockets`
 # there is no `Tools` and plugins take `init()`.
 #
-# Each plugin is a Swift type in this module. The generated file has one function per
+# Each plugin is a Swift factory or type in this module. The generated file has one function per
 # socket the module fills, named after the socket, and `plugHandlers` for its intent handlers.
 #
 # The sources are Sources/, or Fake/ for a fake, and the module is <Folder>Feature, <Folder>Service
 # or <Folder>Fake. Tests/ becomes <Folder>Tests beside the module that owns Sources/.
-def _module(kind, name, plugins = [], sockets = None, srcs = None, deps = [], exported_deps = [], test_deps = [], **kwargs):
+def _module(kind, name, plugins = [], sockets = None, state = "", srcs = None, deps = [], exported_deps = [], test_deps = [], variants = None, **kwargs):
+    if variants != None and (not variants or not all(variants)):
+        fail("Specify at least one variant or omit variants to register everywhere")
     conventional = srcs == None
     tools = sockets != None
     reads = sockets or []
     interfaces = {interface_of(id): True for id in reads}
     wired = {dep: True for dep in exported_deps}
+    if kind == "feature":
+        wired.update({dep: True for dep in options().get("feature_deps", [])})
+        if options().get("owns_intents"):
+            if conventional and not any([p.intent for p in plugins]):
+                fail("{} needs a screen intent and handler".format(package_name()))
+            for p in plugins:
+                if p.intent and interface_of(p.intent) != "//" + package_name() + ":interface":
+                    fail("The declaring feature owns the handler for " + p.intent)
+            for dep in deps + exported_deps:
+                if dep.split(":")[0] in options().get("private_navigation", []):
+                    fail("{} must use the Navigator socket".format(package_name()))
     for p in plugins:
         interfaces[interface_of(p.socket or p.intent)] = True
         if p.intent:
-            wired[INTENTS] = True
+            wired[wiring("Intents")] = True
     wired.update(interfaces)
     if tools:
-        wired[TOOLBOX] = True
+        wired[wiring("Toolbox")] = True
     kwargs.setdefault("module_name", folder_name() + SUFFIX[kind] if conventional else name)
     srcs = list(module_sources(kind, srcs))
     entries = [(p.socket or "", p.intent or "", p.name) for p in plugins]
     if tools or plugins:
         _generated_rule(
             name = name + "_generated",
+            state = state,
+            main_actor = options().get("main_actor", False),
             module = kwargs["module_name"],
             tools = tools,
             sockets = reads,
@@ -160,7 +186,8 @@ def _module(kind, name, plugins = [], sockets = None, srcs = None, deps = [], ex
         name = name,
         implementation = ":" + name + "_swift",
         kind = kind,
-        visibility = LINKERS,
+        variants = variants,
+        visibility = linkers(),
         module = kwargs["module_name"],
         tools = tools,
         plugins = entries,

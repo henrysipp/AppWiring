@@ -1,4 +1,4 @@
-load("//build_defs:defs.bzl", "hb_library")
+load("@root//build_defs:defs.bzl", "hb_library")
 
 # What features see: the protocol a handler conforms to and the one they send through.
 hb_library(

@@ -1,4 +1,4 @@
-load("//build_defs:defs.bzl", "hb_feature", "hb_interface", "intent_handler", "plugin", "single")
+load("@root//build_defs:defs.bzl", "hb_feature", "hb_interface", "intent_handler", "plugin", "single")
 load("//Examples/Notes/startup:sockets.bzl", "STARTUP_JOB_SOCKET")
 load(":sockets.bzl", "CREATE_NOTE_INTENT", "DELETE_NOTE_INTENT", "NOTE_STORE_SOCKET")
 
