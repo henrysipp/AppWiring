@@ -81,6 +81,13 @@ shared instance. [PruneBlankNotes](Examples/Notes/notes/Sources/PruneBlankNotes.
 returns a new job each time. If a protocol defines `callAsFunction`, use the
 socket directly as a function.
 
+A module using static `plug()` can read a socket it also fills. Fetch the
+socket from a method or event handler after construction. For a `many` socket
+the returned list includes the module’s own contributions. Fetching the socket
+recursively inside its own factory triggers a runtime diagnostic. Buck still
+rejects construction cycles between sockets and legacy constructor injection
+of a provider’s own socket.
+
 Construct `Assembly(navigator: navigator)` once at startup. The router creates
 a handler on the main actor for each send. Handlers receive `init(toolbox:)`.
 Use `before_login = True` and `LoggedOutToolbox` for handlers like Notes

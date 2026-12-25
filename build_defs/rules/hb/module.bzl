@@ -36,6 +36,9 @@ def _generated(ctx):
         exported["Intents"] = True
     exported.update({h.intent["module"]: True for h in handlers})
     plain = {o.socket["module"]: True for o in offers.values()}
+    shared_sockets = [s["prop"] for s in reads if s["prop"] in offers]
+    if shared_sockets:
+        plain["Foundation"] = True
     lines = ["@_exported import " + m for m in sorted(exported)]
     lines.extend(["import " + m for m in sorted(plain) if m not in exported and m != ctx.attrs.module])
 
@@ -115,7 +118,22 @@ def _generated(ctx):
             fail("two plugins for {} in {}".format(constant(socket), ctx.label.raw_target()))
         else:
             value = values[0]
-        lines.extend(["", actor + "public func {}({}) -> {} {{".format(prop, param, swift_type(socket)), "    " + value, "}"])
+        lines.extend(["", actor + "public func {}({}) -> {} {{".format(prop, param, swift_type(socket))])
+        if prop in shared_sockets:
+            # plug() is synchronous. Keep the guard on this stack's thread so
+            # independent readers and tasks launched by a provider remain valid.
+            key = "AppWiring." + ctx.attrs.module + "." + prop
+            if ctx.attrs.assembly_scope:
+                key += ".\\(ObjectIdentifier(Sockets.provider))"
+            lines.extend([
+                "    let stack = Foundation.Thread.current.threadDictionary",
+                '    let key = "' + key + '"',
+                '    precondition(stack[key] == nil, "Recursive construction of ' + constant(socket) + ' in ' + ctx.attrs.module + '")',
+                "    stack[key] = true",
+                "    defer { stack.removeObject(forKey: key) }",
+            ])
+            value = "return " + value
+        lines.extend(["    " + value, "}"])
 
     return [DefaultInfo(default_output = ctx.actions.write(ctx.attrs.module + "_Generated.swift", "\n".join(lines) + "\n"))]
 
@@ -147,9 +165,7 @@ def _library(ctx):
             fail("{} is a {} and cannot handle {}. Only a feature handles intents".format(ctx.label.raw_target(), kind, intent))
         if socket:
             sockets[socket["id"]] = socket
-            if socket["id"] in needs:
-                if not ctx.attrs.legacy:
-                    fail("{} cannot fetch its own socket {}".format(symbol, constant(socket)))
+            if wired in needs and ctx.attrs.legacy:
                 fail("{} cannot take a toolbox containing its own socket {}".format(symbol, constant(socket)))
         # One type can fill several sockets, so the socket or intent is part of the key.
         id = "{} for {} in {}".format(symbol, wired or intent, ctx.label.raw_target())
@@ -159,7 +175,9 @@ def _library(ctx):
             id = id,
             socket = socket,
             intent = find(intents, intent) if intent else None,
-            needs = needs,
+            # Module-level access does not imply the factory reads its own socket.
+            # Guard actual reentry above and keep all other construction edges.
+            needs = [need for need in needs if need != wired],
             module = ctx.attrs.module,
             tools = ctx.attrs.tools,
             legacy = ctx.attrs.legacy,
