@@ -96,7 +96,10 @@ def _assembly(ctx):
     fields = []
     signed = []
     providers = ["    let current = CurrentSession()", "    func session() -> UserSession { current.get() }"]
+    if ctx.attrs.assembly_scope:
+        providers.append("    let instances = AssemblyScope()")
     bindings = []
+    inputs = []
     dispatcher = "router" if ctx.attrs.direct_dispatcher else "router.dispatcher"
     setup = ["        let router = IntentRouter()"]
     if any([p.tools or (p.intent and not p.legacy) for p in offered.values()]):
@@ -109,7 +112,7 @@ def _assembly(ctx):
     # A legacy reader needs a box even when the provider has switched to plug().
     boxed = {need: True for p in offered.values() if p.legacy for need in p.needs}
     for socket, _ in ordered:
-        if socket["late"]:
+        if socket["late"] and not ctx.attrs.assembly_scope:
             setup.append("        let {} = Lazy<{}>()".format(socket["prop"], swift_type(socket)))
     for socket, group in sorted(ordered, key = lambda pair: pair[0]["late"]):
         prop = socket["prop"]
@@ -132,7 +135,14 @@ def _assembly(ctx):
         value = " + ".join(calls) if calls else "[]"
         if socket["unique"] and calls:
             value = "uniquePlugins(" + value + ")"
-        if socket["late"] or socket["id"] in boxed or any([not p.module or p.legacy for p in group]):
+        if ctx.attrs.assembly_scope:
+            if socket["id"] in ctx.attrs.inputs:
+                inputs.append((value, typ))
+                bindings.append("{0}: {0}".format(value))
+                providers.append("    let {}: {}".format(value, typ))
+            elif calls:
+                value = "Plugboard.with(self) { " + value + " }"
+        elif socket["late"] or socket["id"] in boxed or any([not p.module or p.legacy for p in group]):
             if socket["late"]:
                 method = "bindFetch" if dynamic else "bind"
                 setup.append("        {}.{} {{ {} }}".format(prop, method, value))
@@ -158,7 +168,8 @@ def _assembly(ctx):
                 args.append("navigator: navigator")
             if not p.before_login:
                 args.append("session: plugs.session()")
-            setup.append("        {}.plugHandlers(into: router) {{ [dispatcher = {}] in".format(p.module, dispatcher))
+            capture = ", provider: plugs" if ctx.attrs.assembly_scope else ""
+            setup.append("        {}.plugHandlers(into: router{}) {{ [dispatcher = {}] in".format(p.module, capture, dispatcher))
             setup.extend(["            {}({})".format(kind, ", ".join(args)), "        }"])
     if readers:
         setup.append("        Plugboard.install(plugs)")
@@ -177,11 +188,19 @@ def _assembly(ctx):
     lines.append("}")
     if readers:
         lines.extend(["", actor + "public struct SignedIn: Sendable {", "    fileprivate let plugs: Plugs"] + signed + ["}"])
-    lines.extend(["", actor + "private struct Plugs: Sendable {"] + providers + ["}"])
+    if ctx.attrs.assembly_scope:
+        # A weak reference to the assembly lets late lists refer back to their consumers.
+        params = ["{}: {}".format(name, typ) for name, typ in inputs]
+        providers.append("    init(" + ", ".join(params) + ") {")
+        providers.extend(["        self.{0} = {0}".format(name) for name, _ in inputs])
+        providers.append("    }")
+    declaration = "final class Plugs: AssemblyScoped" if ctx.attrs.assembly_scope else "struct Plugs: Sendable"
+    lines.extend(["", actor + "private " + declaration + " {"] + providers + ["}"])
     lines.extend(["extension Plugs: {}.SocketProvider {{}}".format(r.module) for r in readers if r.needs])
     return [DefaultInfo(default_output = ctx.actions.write("Assembly.swift", "\n".join(lines) + "\n"))]
 
 _assembly_rule = rule(impl = _assembly, attrs = {
+    "assembly_scope": attrs.bool(),
     "variant": attrs.string(),
     "navigation": attrs.bool(),
     "main_actor": attrs.bool(),
@@ -201,6 +220,7 @@ def hb_app(name, deps, fakes = False, subsystem = None, interfaces = [], inputs 
     config = options()
     _assembly_rule(
         name = name + "_source",
+        assembly_scope = config.get("assembly_scope", False),
         variant = name,
         navigation = not config,
         deps = deps + interfaces,
