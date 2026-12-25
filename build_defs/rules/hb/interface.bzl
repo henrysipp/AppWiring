@@ -19,7 +19,7 @@ def _interface(ctx):
         intents[intent["id"]] = intent
     return ctx.attrs.implementation.providers + [
         GraphInfo(defined = defined, sockets = sockets, plugins = plugins, intents = intents),
-        ModuleInfo(kind = "interface"),
+        ModuleInfo(kind = "interface", reader = None),
     ]
 
 _interface_rule = rule(impl = _interface, attrs = {

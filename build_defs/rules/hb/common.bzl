@@ -16,7 +16,9 @@ def linkers():
 GraphInfo = provider(fields = ["defined", "sockets", "plugins", "intents"])
 
 # Which macro made a target: library, interface, feature, service or fake.
-ModuleInfo = provider(fields = ["kind"])
+ModuleInfo = provider(fields = ["kind", "reader"])
+
+SESSION_SOCKET = "SESSION_SOCKET"
 
 IMPLEMENTATIONS = ["feature", "service", "fake"]
 
@@ -62,10 +64,11 @@ def module_sources(kind, srcs):
     return found
 
 # Tests/ as <Folder>Tests, linked against everything the package defines.
-def module_tests(name, test_deps):
+def module_tests(name, test_deps, generated = []):
     srcs = native.glob(["Tests/**/*.swift"])
     if not srcs:
         return
+    srcs += generated
     deps = [":" + name] + test_deps
     if name != "interface" and native.glob(["Interface/**/*.swift"]):
         deps.append(":interface")

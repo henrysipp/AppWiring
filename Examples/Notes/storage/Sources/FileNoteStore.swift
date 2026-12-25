@@ -3,6 +3,9 @@ import NotesInterface
 
 /// Keeps every note in one JSON file under Application Support.
 public final class FileNoteStore: NoteStore, @unchecked Sendable {
+  private static let shared = FileNoteStore()
+  static func plug() -> any NoteStore { shared }
+
   private let lock = NSLock()
   private let file: URL
   private var notes: [UUID: Note]

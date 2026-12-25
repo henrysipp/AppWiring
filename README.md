@@ -8,7 +8,7 @@ The current branch requires Swift 6.2 or later and iOS 26. Apps using the previo
 | --- | --- |
 | Intents | Send typed requests without importing their handlers. |
 | Router | Register handlers and dispatch intents. |
-| Toolkit | Pass a logger, dispatcher and typed dependencies into a feature. |
+| Toolkit | Resolve sockets, manage login scope and supply intent handlers. |
 | Navigation | Present screens, collect results and dismiss them through a `Navigator`. |
 | NavigationUIKit | Host SwiftUI screens in UIKit stacks, sheets, covers and tabs. |
 
@@ -73,11 +73,34 @@ buck2 build --show-output //Examples/Notes:preview_source
 | `hb_fake` | Supply stand-ins under Fake for previews and tests. |
 | `hb_app` | Resolve the graph and generate the Composition module with its Assembly. |
 
-For example, the [Notes feature](Examples/Notes/notes/BUCK) reads one NoteStore,
-handles two intents and contributes a startup job. Buck generates its typed
-`Tools` alias and socket accessors. The assembly supplies lazy dependencies
-and registers each handler once. Missing or duplicate providers, missing handlers,
-construction cycles and fake dependencies in production fail during analysis.
+The [Notes feature](Examples/Notes/notes/BUCK) lists `NOTE_STORE_SOCKET` in
+`sockets`. Buck generates a module-local `Sockets` enum. Every read of
+`Sockets.noteStore` calls the selected plugin’s `static func plug()`.
+The [memory store](Examples/Notes/storage/Fake/MemoryNoteStore.swift) returns a
+shared instance. [PruneBlankNotes](Examples/Notes/notes/Sources/PruneBlankNotes.swift)
+returns a new job each time. If a protocol defines `callAsFunction`, use the
+socket directly as a function.
+
+Construct `Assembly(navigator: navigator)` once at startup. The router creates
+a handler on the main actor for each send. Handlers receive `init(toolbox:)`.
+Use `before_login = True` and `LoggedOutToolbox` for handlers like Notes
+that only need a logger, dispatcher and navigator. Signed-in handlers take
+`Toolbox`, which also carries the current session.
+
+Import `SESSION_SOCKET` from `defs.bzl` and list it in a module’s `sockets`
+to fetch `Sockets.session()`. A provider can return
+`Sockets.session().shared { Store() }` for one instance per concrete type
+per login. Capture the session when starting work. Its `token()` throws
+`SessionEnded` after sign-out, including when refresh finishes late.
+`assembly.signIn(session)` returns access to session-dependent sockets.
+`assembly.signOut()` ends the login. Buck rejects pre-login dependencies
+on a session, even through another provider.
+
+For modules with a conventional `Tests/` folder, use
+`@Test(.sockets(FakeSockets(noteStore: store)))` to override declared sockets
+for one test. For multiple assemblies, use `await assembly.run { … }` to
+select one for the task and its children. Detached tasks use the installed
+assembly.
 
 Put new module packages under `Modules/` and assembly targets under `Apps/` or
 `Examples/`. The local Swift compiler rule targets the iOS simulator. The Xcode

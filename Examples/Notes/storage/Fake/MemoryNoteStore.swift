@@ -2,6 +2,9 @@ import Foundation
 import NotesInterface
 
 public final class MemoryNoteStore: NoteStore, @unchecked Sendable {
+  private static let shared = MemoryNoteStore()
+  static func plug() -> any NoteStore { shared }
+
   private let lock = NSLock()
   private var notes: [UUID: Note] = [:]
 

@@ -1,7 +1,7 @@
-load(":common.bzl", "GraphInfo", "IMPLEMENTATIONS", "linkers", "options", "ModuleInfo", "SUFFIX", "TESTS_FAKE", "wiring", "check_deps", "collect", "find", "folder_name", "interface_of", "module_sources", "module_tests", "own_package", "swift_library", "swift_type")
+load(":common.bzl", "GraphInfo", "IMPLEMENTATIONS", "linkers", "options", "ModuleInfo", "SESSION_SOCKET", "SUFFIX", "TESTS_FAKE", "wiring", "check_deps", "collect", "find", "folder_name", "interface_of", "module_sources", "module_tests", "own_package", "swift_library", "swift_type")
 load(":resolve.bzl", "constant")
 
-# `socket` and `intent` are ids.
+# New plugins supply static plug(). Constructor injection is reserved for legacy targets.
 def plugin(socket, name):
     return struct(socket = socket, intent = None, name = name)
 
@@ -12,7 +12,7 @@ def intent_handler(intent, name):
 # <Module>_Generated.swift, compiled into the library's own module.
 def _generated(ctx):
     defined, _, _, intents = collect(ctx.attrs.interfaces)
-    reads = [find(defined, id) for id in ctx.attrs.sockets]
+    reads = [find(defined, id) for id in ctx.attrs.sockets if id != SESSION_SOCKET]
     actor = "@MainActor " if ctx.attrs.main_actor else ""
     tools = ctx.attrs.tools
     param = "tools: Tools" if tools else ""
@@ -28,7 +28,7 @@ def _generated(ctx):
 
     # Feature code sees what it reads without importing it again.
     exported = {s["module"]: True for s in reads}
-    if tools:
+    if tools or (not ctx.attrs.legacy and (handlers or ctx.attrs.sockets)):
         exported["Toolkit"] = True
     if any([h.intent["screen"] for h in handlers]):
         exported["DesignSystem"] = True
@@ -38,6 +38,18 @@ def _generated(ctx):
     plain = {o.socket["module"]: True for o in offers.values()}
     lines = ["@_exported import " + m for m in sorted(exported)]
     lines.extend(["import " + m for m in sorted(plain) if m not in exported and m != ctx.attrs.module])
+
+    if not ctx.attrs.legacy and ctx.attrs.sockets:
+        lines.extend(["", actor + "public protocol SocketProvider: Sendable {"])
+        lines.extend(["    var {}: {} {{ get }}".format(s["prop"], swift_type(s)) for s in reads])
+        if SESSION_SOCKET in ctx.attrs.sockets:
+            lines.append("    func session() -> UserSession")
+        lines.extend(["}", "", actor + "enum Sockets {"])
+        lines.append("    private static var provider: any SocketProvider { Plugboard.resolve((any SocketProvider).self) }")
+        lines.extend(["    static var {0}: {1} {{ provider.{0} }}".format(s["prop"], swift_type(s)) for s in reads])
+        if SESSION_SOCKET in ctx.attrs.sockets:
+            lines.append("    static func session() -> UserSession { provider.session() }")
+        lines.append("}")
 
     if tools:
         declaration = "@MainActor public final class Sockets {" if actor else "public struct Sockets: Sendable {"
@@ -49,17 +61,39 @@ def _generated(ctx):
             lines.append("    public var {0}: {1} {{ _{0}.get() }}".format(s["prop"], swift_type(s)))
         lines.append("    public init(" + ", ".join(["{}: Lazy<{}>".format(s["prop"], swift_type(s)) for s in reads]) + ") {")
         lines.extend(["        _{0} = {0}".format(s["prop"]) for s in reads])
-        lines.extend(["    }", "}", "", "public typealias Tools = Toolbox<Sockets>"])
+        lines.extend(["    }", "}", "", "public typealias Tools = LegacyToolbox<Sockets>"])
 
     if handlers:
-        params = ["into router: some IntentPlugging"] + ([param] if tools else [])
+        params = ["into router: some IntentPlugging"]
+        if ctx.attrs.legacy:
+            if tools:
+                params.append(param)
+        else:
+            kind = "LoggedOutToolbox" if ctx.attrs.before_login else "Toolbox"
+            params.append("toolbox: @escaping " + actor + "@Sendable () -> " + kind)
+            arg = "toolbox: toolbox()"
         lines.extend(["", actor + "public func plugHandlers(" + ", ".join(params) + ") {"])
-        lines.extend(["    router.plug({}.self) {{ {}({}) }}".format("ScreenRequest<{}>".format(h.intent["type"]) if h.intent["screen"] else h.intent["type"], h.symbol, arg) for h in handlers])
+        wrap = ctx.attrs.cached_handlers and not ctx.attrs.legacy
+        for h in handlers:
+            typ = "ScreenRequest<{}>".format(h.intent["type"]) if h.intent["screen"] else h.intent["type"]
+            make = "{}({})".format(h.symbol, arg)
+            if wrap:
+                make = "PerIntent { " + make + " }"
+            lines.append("    router.plug({}.self) {{ {} }}".format(typ, make))
         lines.append("}")
+        # App routers cache legacy handlers. Fetch the current toolbox on every send.
+        if wrap:
+            lines.extend([
+                "",
+                "private struct PerIntent<H: IntentHandler>: IntentHandler {",
+                "    let make: " + actor + "@Sendable () -> H",
+                "    " + actor + "func handle(_ intent: H.Intent) { make().handle(intent) }",
+                "}",
+            ])
 
     for prop in sorted(offers):
         socket = offers[prop].socket
-        values = ["{}({})".format(symbol, arg) for symbol in offers[prop].symbols]
+        values = ["{}({})".format(symbol, arg) if ctx.attrs.legacy else symbol + ".plug()" for symbol in offers[prop].symbols]
         if socket["many"]:
             value = "[" + ", ".join(values) + "]"
         elif len(values) > 1:
@@ -75,6 +109,9 @@ _generated_rule = rule(impl = _generated, attrs = {
     "main_actor": attrs.bool(),
     "module": attrs.string(),
     "tools": attrs.bool(),
+    "legacy": attrs.bool(),
+    "cached_handlers": attrs.bool(),
+    "before_login": attrs.bool(),
     "sockets": attrs.list(attrs.string()),
     "plugins": attrs.list(attrs.tuple(attrs.string(), attrs.string(), attrs.string())),
     "interfaces": attrs.list(attrs.dep()),
@@ -85,8 +122,8 @@ def _library(ctx):
     kind = ctx.attrs.kind
     check_deps(ctx, kind)
     defined, sockets, plugins, intents = collect(ctx.attrs.deps)
-    reads = [find(defined, id) for id in ctx.attrs.sockets]
-    needs = [s["id"] for s in reads]
+    reads = [find(defined, id) for id in ctx.attrs.sockets if id != SESSION_SOCKET]
+    needs = ctx.attrs.sockets
     for s in reads:
         sockets[s["id"]] = s
     for wired, intent, symbol in ctx.attrs.plugins:
@@ -96,6 +133,8 @@ def _library(ctx):
         if socket:
             sockets[socket["id"]] = socket
             if socket["id"] in needs:
+                if not ctx.attrs.legacy:
+                    fail("{} cannot fetch its own socket {}".format(symbol, constant(socket)))
                 fail("{} cannot take a toolbox containing its own socket {}".format(symbol, constant(socket)))
         # One type can fill several sockets, so the socket or intent is part of the key.
         id = "{} for {} in {}".format(symbol, wired or intent, ctx.label.raw_target())
@@ -108,12 +147,18 @@ def _library(ctx):
             needs = needs,
             module = ctx.attrs.module,
             tools = ctx.attrs.tools,
+            legacy = ctx.attrs.legacy,
+            before_login = ctx.attrs.before_login,
             kind = kind,
             library = ctx.label.raw_target(),
         )
     return impl.providers + [
         GraphInfo(defined = defined, sockets = sockets, plugins = plugins, intents = intents),
-        ModuleInfo(kind = kind),
+        ModuleInfo(kind = kind, reader = None if ctx.attrs.legacy else struct(
+            module = ctx.attrs.module,
+            needs = needs,
+            before_login = ctx.attrs.before_login,
+        )),
     ]
 
 _library_rule = rule(impl = _library, attrs = {
@@ -122,6 +167,8 @@ _library_rule = rule(impl = _library, attrs = {
     "variants": attrs.option(attrs.list(attrs.string()), default = None),
     "module": attrs.string(),
     "tools": attrs.bool(),
+    "legacy": attrs.bool(),
+    "before_login": attrs.bool(),
     "plugins": attrs.list(attrs.tuple(attrs.string(), attrs.string(), attrs.string())),
     "sockets": attrs.list(attrs.string()),
     "deps": attrs.list(attrs.dep()),
@@ -129,23 +176,21 @@ _library_rule = rule(impl = _library, attrs = {
 
 # The body of hb_feature, hb_service and hb_fake.
 #
-# `sockets` lists the ids of what the module reads. Buck generates a `Sockets` class with one lazy
-# property per socket and `Tools = Toolbox<Sockets>`, and each plugin takes `tools:`.
-# Pass `sockets = []` for tools with only the logger and dispatcher. Without `sockets`
-# there is no `Tools` and plugins take `init()`.
-#
-# Each plugin is a Swift factory or type in this module. The generated file has one function per
-# socket the module fills, named after the socket, and `plugHandlers` for its intent handlers.
-#
-# The sources are Sources/, or Fake/ for a fake, and the module is <Folder>Feature, <Folder>Service
-# or <Folder>Fake. Tests/ becomes <Folder>Tests beside the module that owns Sources/.
-def _module(kind, name, plugins = [], sockets = None, state = "", srcs = None, deps = [], exported_deps = [], test_deps = [], variants = None, **kwargs):
+# Each module gets static access to its declared sockets. Plugins own their lifetime
+# through plug(). Existing constructor-injected modules opt into legacy explicitly.
+def _module(kind, name, plugins = [], sockets = None, legacy = False, before_login = False, state = "", srcs = None, deps = [], exported_deps = [], test_deps = [], variants = None, **kwargs):
     if variants != None and (not variants or not all(variants)):
         fail("Specify at least one variant or omit variants to register everywhere")
     conventional = srcs == None
-    tools = sockets != None
+    if state and not legacy:
+        fail("state is only available with legacy constructor injection")
+    if legacy and before_login:
+        fail("before_login is only available for per-fetch modules")
+    if (legacy or before_login) and SESSION_SOCKET in (sockets or []):
+        fail("Only signed-in modules can list SESSION_SOCKET")
+    tools = legacy and sockets != None
     reads = sockets or []
-    interfaces = {interface_of(id): True for id in reads}
+    interfaces = {interface_of(id): True for id in reads if id != SESSION_SOCKET}
     wired = {dep: True for dep in exported_deps}
     if kind == "feature":
         wired.update({dep: True for dep in options().get("feature_deps", [])})
@@ -163,18 +208,21 @@ def _module(kind, name, plugins = [], sockets = None, state = "", srcs = None, d
         if p.intent:
             wired[wiring("Intents")] = True
     wired.update(interfaces)
-    if tools:
+    if tools or (not legacy and (reads or any([p.intent for p in plugins]))):
         wired[wiring("Toolbox")] = True
     kwargs.setdefault("module_name", folder_name() + SUFFIX[kind] if conventional else name)
     srcs = list(module_sources(kind, srcs))
     entries = [(p.socket or "", p.intent or "", p.name) for p in plugins]
-    if tools or plugins:
+    if tools or reads or plugins:
         _generated_rule(
             name = name + "_generated",
             state = state,
-            main_actor = options().get("main_actor", False),
+            main_actor = options().get("main_actor", not options()),
             module = kwargs["module_name"],
             tools = tools,
+            legacy = legacy,
+            cached_handlers = bool(options()),
+            before_login = before_login,
             sockets = reads,
             plugins = entries,
             interfaces = interfaces.keys(),
@@ -190,6 +238,8 @@ def _module(kind, name, plugins = [], sockets = None, state = "", srcs = None, d
         visibility = linkers(),
         module = kwargs["module_name"],
         tools = tools,
+        legacy = legacy,
+        before_login = before_login,
         plugins = entries,
         sockets = reads,
         deps = deps + wired.keys(),
@@ -197,7 +247,11 @@ def _module(kind, name, plugins = [], sockets = None, state = "", srcs = None, d
     if conventional and kind == "fake":
         native.alias(name = TESTS_FAKE, actual = ":" + name, visibility = own_package())
     elif conventional:
-        module_tests(name, test_deps)
+        generated = []
+        if not legacy and reads and native.glob(["Tests/**/*.swift"]):
+            _fake_rule(name = name + "_fakes", module = kwargs["module_name"], sockets = reads, interfaces = interfaces.keys(), main_actor = options().get("main_actor", not options()))
+            generated.append(":" + name + "_fakes")
+        module_tests(name, test_deps, generated)
 
 # A user-facing area of the app. It can read sockets, fill them and handle intents.
 def hb_feature(name, **kwargs):
@@ -210,3 +264,49 @@ def hb_service(name, **kwargs):
 # A stand-in for a service in tests and preview apps. Only an `hb_app` with `fakes = True` can link it.
 def hb_fake(name, **kwargs):
     _module("fake", name, **kwargs)
+
+def _fake_source(ctx):
+    defined, _, _, _ = collect(ctx.attrs.interfaces)
+    reads = [find(defined, id) for id in ctx.attrs.sockets if id != SESSION_SOCKET]
+    imports = {s["module"]: True for s in reads}
+    imports.update({m: True for m in [ctx.attrs.module, "Toolkit", "Testing"]})
+    lines = ["import " + m for m in sorted(imports)]
+    actor = "@MainActor " if ctx.attrs.main_actor else ""
+    lines.append(actor + "struct FakeSockets: " + ctx.attrs.module + ".SocketProvider {")
+    fields = [(s["prop"], swift_type(s)) for s in reads]
+    if SESSION_SOCKET in ctx.attrs.sockets:
+        fields.append(("session", "UserSession"))
+    lines.extend(["    private let _{}: ({})?".format(n, t) for n, t in fields])
+    lines.append("    init(" + ", ".join(["{}: ({})? = nil".format(n, t) for n, t in fields]) + ") {")
+    lines.extend(["        self._{0} = {0}".format(n) for n, _ in fields])
+    lines.append("    }")
+    for n, t in fields:
+        signature = "func session() -> UserSession" if n == "session" else "var {}: {}".format(n, t)
+        lines.extend(["    " + signature + " {", '        guard let _{0} else {{ preconditionFailure("Missing fake for {0}") }}'.format(n), "        return _" + n, "    }"])
+    lines.append("}")
+    lines.append(_TRAIT.replace("ACTOR", actor))
+    return [DefaultInfo(default_output = ctx.actions.write("FakeSockets.swift", "\n".join(lines)))]
+
+_fake_rule = rule(impl = _fake_source, attrs = {
+    "module": attrs.string(),
+    "main_actor": attrs.bool(),
+    "interfaces": attrs.list(attrs.dep()),
+    "sockets": attrs.list(attrs.string()),
+})
+
+_TRAIT = """
+struct SocketsTrait: TestTrait, SuiteTrait, TestScoping {
+    let make: ACTOR@Sendable () -> FakeSockets
+    var isRecursive: Bool { true }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+        try await Plugboard.with(make()) { try await body() }
+    }
+}
+
+extension Trait where Self == SocketsTrait {
+    static func sockets(_ make: @escaping @autoclosure ACTOR@Sendable () -> FakeSockets) -> Self {
+        Self(make: make)
+    }
+}
+"""

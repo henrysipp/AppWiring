@@ -1,8 +1,14 @@
 load("@root//build_defs:defs.bzl", "hb_library")
 
-# What every feature is handed: the logger, the dispatcher and the sockets it listed.
+# Socket resolution and intent handler dependencies.
 hb_library(
     name = "Toolbox",
     module_name = "Toolkit",
-    exported_deps = ["//Modules/Wiring/Intents:Intents"],
+    exported_deps = ["//Modules/Wiring/Intents:Intents", "//Modules/Wiring/Navigation:Navigation"],
+)
+
+export_file(
+    name = "SocketRuntime.swift",
+    src = "Sources/SocketRuntime.swift",
+    visibility = ["PUBLIC"],
 )

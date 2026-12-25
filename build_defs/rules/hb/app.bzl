@@ -1,4 +1,4 @@
-load(":common.bzl", "ModuleInfo", "options", "wiring", "collect", "lower_first", "swift_library", "swift_type")
+load(":common.bzl", "ModuleInfo", "SESSION_SOCKET", "options", "wiring", "collect", "lower_first", "swift_library", "swift_type")
 load(":resolve.bzl", "resolve")
 
 # One plugin per library, in order. A library's generated function returns all of its plugins for a socket.
@@ -19,7 +19,43 @@ def _tools(plugin, known, names, setup):
         setup.append("        let {} = app.scoped({}.Sockets({}))".format(name, plugin.module, ", ".join(args)))
     return ["tools: " + name]
 
-# Assembly.swift. Every socket is one Lazy that all of its readers share.
+# Late lists can point back into the graph, so propagate session requirements to a fixed point.
+def _signed_in(ordered, readers, plugins):
+    required = {SESSION_SOCKET: True}
+    for _ in range(len(ordered)):
+        count = len(required)
+        for socket, group in ordered:
+            if any([need in required for p in group for need in p.needs]):
+                required[socket["id"]] = True
+        if count == len(required):
+            break
+    for reader in readers:
+        if reader.before_login:
+            for need in reader.needs:
+                if need in required:
+                    fail("{} runs before login but {} requires a session".format(reader.module, need))
+    for p in plugins:
+        if p.module and p.legacy and any([need in required for need in p.needs]):
+            fail("{} cannot cache a session dependency in legacy Tools".format(p.module))
+    return required
+
+_SESSION_API = """
+    @discardableResult
+    public func signIn(_ session: UserSession) -> SignedIn {
+        plugs.current.start(session)
+        return SignedIn(plugs: plugs)
+    }
+
+    public func signOut() { plugs.current.end() }
+
+    public func run<Result>(
+        isolation: isolated (any Actor)? = #isolation,
+        _ operation: () async throws -> Result
+    ) async rethrows -> Result {
+        try await Plugboard.with(plugs, isolation: isolation, operation)
+    }
+"""
+
 def _assembly(ctx):
     defined, known, offered, intents = collect(ctx.attrs.deps)
     if not ctx.attrs.fakes:
@@ -45,6 +81,8 @@ def _assembly(ctx):
             fail("{} handles {} outside its intent variants".format(p.library, p.intent["id"]))
     active = [i for i in intents.values() if i["variants"] == None or ctx.attrs.variant in i["variants"]]
     ordered, handlers = resolve(sockets, plugins, active)
+    readers = [dep[ModuleInfo].reader for dep in ctx.attrs.deps if dep.get(ModuleInfo) and dep[ModuleInfo].reader]
+    required = _signed_in(ordered, readers, plugins)
     imports = {m: True for m in ["Intents", "Router", "Toolkit", "os"]}
     imports.update({s["module"]: True for s in sockets})
     screens = [intents[id] for id in sorted(intents) if intents[id]["screen"]]
@@ -53,34 +91,77 @@ def _assembly(ctx):
         imports.update({i["module"]: True for i in screens})
     # Implementations stay out of Composition's interface, so code that imports it cannot reach them.
     hidden = {p.module: True for p in offered.values() if p.module not in imports}
-    names = {"app": "the app toolbox", "dispatcher": "the dispatcher", "router": "the router"}
+    hidden.update({r.module: True for r in readers if r.module not in imports})
+    names = {n: "the assembly" for n in ["app", "dispatcher", "router", "plugs", "session", "current", "logger"]}
     fields = []
+    signed = []
+    providers = ["    let current = CurrentSession()", "    func session() -> UserSession { current.get() }"]
+    bindings = []
     dispatcher = "router" if ctx.attrs.direct_dispatcher else "router.dispatcher"
-    setup = [
-        "        let router = IntentRouter()",
-        "        let app = Toolbox(logger: Logger(subsystem: \"{}\", category: \"app\"), dispatcher: {})".format(ctx.attrs.subsystem, dispatcher),
-    ]
-    # Allocate explicitly late lists before their consumers, then bind their factories last.
+    setup = ["        let router = IntentRouter()"]
+    if any([p.tools or (p.intent and not p.legacy) for p in offered.values()]):
+        setup.append('        let logger = Logger(subsystem: "{}", category: "app")'.format(ctx.attrs.subsystem))
+    if any([p.tools for p in offered.values()]):
+        setup.append("        let app = LegacyToolbox(logger: logger, dispatcher: {})".format(dispatcher))
+    if ctx.attrs.navigation and handlers:
+        imports["Navigation"] = True
+        params.append("navigator: any Navigator")
+    # A legacy reader needs a box even when the provider has switched to plug().
+    boxed = {need: True for p in offered.values() if p.legacy for need in p.needs}
     for socket, _ in ordered:
         if socket["late"]:
             setup.append("        let {} = Lazy<{}>()".format(socket["prop"], swift_type(socket)))
     for socket, group in sorted(ordered, key = lambda pair: pair[0]["late"]):
         prop = socket["prop"]
+        typ = swift_type(socket)
         if names.setdefault(prop, socket["id"]) != socket["id"]:
             fail("conflicting names in assembly: {} and {}".format(names[prop], socket["id"]))
-        calls = ["input" + socket["name"] if not p.module else "{}.{}({})".format(p.module, prop, ", ".join(_tools(p, known, names, setup))) for p in _libraries(group)]
+        dynamic = any([p.module and not p.legacy for p in group])
+        calls = []
+        for i, p in enumerate(_libraries(group)):
+            if not p.module:
+                calls.append("input" + socket["name"])
+                continue
+            call = "{}.{}({})".format(p.module, prop, ", ".join(_tools(p, known, names, setup)))
+            # A list can mix cached legacy contributors with per-fetch plugins.
+            if dynamic and p.legacy:
+                part = "{}Part{}".format(prop, i)
+                setup.append("        let {} = Lazy<{}> {{ {} }}".format(part, typ, call))
+                call = part + ".get()"
+            calls.append(call)
         value = " + ".join(calls) if calls else "[]"
         if socket["unique"] and calls:
             value = "uniquePlugins(" + value + ")"
-        if socket["late"]:
-            setup.append("        {}.bind {{ {} }}".format(prop, value))
-        else:
-            setup.append("        let {} = Lazy<{}> {{ {} }}".format(prop, swift_type(socket), value))
-        fields.append("    private let _{}: Lazy<{}>".format(prop, swift_type(socket)))
-        fields.append("    public var {0}: {1} {{ _{0}.get() }}".format(prop, swift_type(socket)))
+        if socket["late"] or socket["id"] in boxed or any([not p.module or p.legacy for p in group]):
+            if socket["late"]:
+                method = "bindFetch" if dynamic else "bind"
+                setup.append("        {}.{} {{ {} }}".format(prop, method, value))
+            elif dynamic:
+                setup.append("        let {} = Lazy<{}>.fetching {{ {} }}".format(prop, typ, value))
+            else:
+                setup.append("        let {} = Lazy<{}> {{ {} }}".format(prop, typ, value))
+            providers.append("    let _{}: Lazy<{}>".format(prop, typ))
+            bindings.append("_{}: {}".format(prop, prop))
+            value = "_{}.get()".format(prop)
+        providers.append("    var {}: {} {{ {} }}".format(prop, typ, value))
+        exposed = signed if socket["id"] in required else fields
+        exposed.append("    public var {0}: {1} {{ plugs.{0} }}".format(prop, typ))
+    setup.append("        let plugs = Plugs(" + ", ".join(bindings) + ")")
+    setup.append("        self.plugs = plugs")
     for p in _libraries(handlers):
-        setup.append("        {}.plugHandlers({})".format(p.module, ", ".join(["into: router"] + _tools(p, known, names, setup))))
-    setup.extend(["        _{0} = {0}".format(socket["prop"]) for socket, _ in ordered])
+        if p.legacy:
+            setup.append("        {}.plugHandlers({})".format(p.module, ", ".join(["into: router"] + _tools(p, known, names, setup))))
+        else:
+            kind = "LoggedOutToolbox" if p.before_login else "Toolbox"
+            args = ["logger: logger", "dispatcher: dispatcher"]
+            if ctx.attrs.navigation:
+                args.append("navigator: navigator")
+            if not p.before_login:
+                args.append("session: plugs.session()")
+            setup.append("        {}.plugHandlers(into: router) {{ [dispatcher = {}] in".format(p.module, dispatcher))
+            setup.extend(["            {}({})".format(kind, ", ".join(args)), "        }"])
+    if readers:
+        setup.append("        Plugboard.install(plugs)")
     lines = ["import " + m for m in sorted(imports)] + ["internal import " + m for m in sorted(hidden)]
     if screens:
         lines.extend(["", "public enum AllIntents {", "    public static let types: [any RouteIntent.Type] = ["])
@@ -88,11 +169,21 @@ def _assembly(ctx):
         lines.extend(["    ]", "    public static let routeTypes = RouteTypes(types)", "}"])
     declaration = "@MainActor public final class Assembly {" if ctx.attrs.main_actor else "public final class Assembly: Sendable {"
     lines.extend(["", declaration, "    public let dispatcher: any IntentDispatcher"])
-    lines.extend(fields + ["", "    public init(" + ", ".join(params) + ") {"] + setup + ["        dispatcher = router", "    }", "}"])
+    lines.append("    private let plugs: Plugs")
+    actor = "@MainActor " if ctx.attrs.main_actor else ""
+    lines.extend(fields + ["", "    public init(" + ", ".join(params) + ") {"] + setup + ["        dispatcher = router", "    }"])
+    if readers:
+        lines.append(_SESSION_API)
+    lines.append("}")
+    if readers:
+        lines.extend(["", actor + "public struct SignedIn: Sendable {", "    fileprivate let plugs: Plugs"] + signed + ["}"])
+    lines.extend(["", actor + "private struct Plugs: Sendable {"] + providers + ["}"])
+    lines.extend(["extension Plugs: {}.SocketProvider {{}}".format(r.module) for r in readers if r.needs])
     return [DefaultInfo(default_output = ctx.actions.write("Assembly.swift", "\n".join(lines) + "\n"))]
 
 _assembly_rule = rule(impl = _assembly, attrs = {
     "variant": attrs.string(),
+    "navigation": attrs.bool(),
     "main_actor": attrs.bool(),
     "direct_dispatcher": attrs.bool(),
     "expose_lists": attrs.bool(),
@@ -111,12 +202,13 @@ def hb_app(name, deps, fakes = False, subsystem = None, interfaces = [], inputs 
     _assembly_rule(
         name = name + "_source",
         variant = name,
+        navigation = not config,
         deps = deps + interfaces,
         inputs = inputs,
         fakes = fakes,
         subsystem = subsystem or config.get("subsystem", "AppWiring"),
-        main_actor = config.get("main_actor", False),
-        direct_dispatcher = config.get("direct_dispatcher", not config),
+        main_actor = config.get("main_actor", not config),
+        direct_dispatcher = config.get("direct_dispatcher", False),
         expose_lists = config.get("expose_lists", False),
     )
     swift_library(
@@ -124,7 +216,7 @@ def hb_app(name, deps, fakes = False, subsystem = None, interfaces = [], inputs 
         module_name = module_name,
         srcs = [":" + name + "_source"],
         deps = deps,
-        exported_deps = [wiring(m) for m in ["Intents", "Router", "Toolbox"]] + interfaces + exported_deps,
+        exported_deps = [wiring(m) for m in (["Intents", "Router", "Toolbox"] + ([] if config else ["Navigation"]))] + interfaces + exported_deps,
         swift_compiler_flags = ["-enable-library-evolution"],
         visibility = visibility,
     )

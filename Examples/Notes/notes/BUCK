@@ -16,6 +16,7 @@ hb_interface(
 
 hb_feature(
     name = "notes",
+    before_login = True,
     sockets = [
         NOTE_STORE_SOCKET,
     ],
